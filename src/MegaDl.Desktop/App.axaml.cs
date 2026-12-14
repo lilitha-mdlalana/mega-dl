@@ -35,7 +35,21 @@ public partial class App : Application
             var mainWindow = new MainWindow { DataContext = new MainWindowViewModel(engine, settings) };
             mainWindow.Closing += OnMainWindowClosing;
             desktop.MainWindow = mainWindow;
-            desktop.ShutdownRequested += (_, _) => { engine.Dispose(); http.Dispose(); };
+            // A quit from the OS (Cmd+Q / the macOS app menu, Dock > Quit, logout) must get
+            // past OnMainWindowClosing, or that handler cancels the shutdown.
+            desktop.ShutdownRequested += (_, _) => _isExiting = true;
+            // Exit fires on every quit path, including the tray's programmatic Shutdown(),
+            // which skips ShutdownRequested. Disposing the engine is what saves the queue.
+            desktop.Exit += (_, _) => { engine.Dispose(); http.Dispose(); };
+
+            // macOS: clicking the Dock icon while the window is hidden should bring it back.
+            if (TryGetFeature(typeof(IActivatableLifetime)) is IActivatableLifetime activatable)
+            {
+                activatable.Activated += (_, e) =>
+                {
+                    if (e.Kind == ActivationKind.Reopen) ShowMainWindow();
+                };
+            }
         }
 
         base.OnFrameworkInitializationCompleted();

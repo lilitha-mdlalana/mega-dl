@@ -1,6 +1,6 @@
 # MegaDl
 
-A small, fast MEGA downloader for Windows (C# / .NET 10 + Avalonia).
+A small, fast MEGA downloader for Windows and macOS (C# / .NET 10 + Avalonia).
 
 Paste a MEGA file or folder link and it downloads — parallel chunked downloads with
 resume, a folder picker for grabbing just the files you want, downloads grouped by
@@ -41,6 +41,19 @@ dotnet run --project src/MegaDl.Desktop        # the app
 dotnet run --project src/MegaDl.Console -- info "https://mega.nz/file/<id>#<key>"
 dotnet run --project src/MegaDl.Console -- get  "https://mega.nz/file/<id>#<key>" ./downloads
 ```
+
+### macOS app
+
+```bash
+scripts/package-macos.sh osx-arm64          # Apple Silicon; use osx-x64 for Intel Macs
+open publish/osx-arm64/MegaDl.app           # or drag it into /Applications
+```
+
+The `.app` is self-contained (no .NET install needed) and ad-hoc signed, not notarized.
+A copy downloaded from the internet (e.g. a GitHub Release zip) will be blocked by
+Gatekeeper the first time. Right-click the app → **Open**, or run
+`xattr -dr com.apple.quarantine MegaDl.app`. Closing the window keeps downloads running.
+Get the window back from the Dock or the menu-bar icon, and quit with **Cmd+Q**.
 
 Tip: in a Debug build of the desktop app, press **F12** for Avalonia DevTools (a visual tree inspector, like browser devtools).
 
