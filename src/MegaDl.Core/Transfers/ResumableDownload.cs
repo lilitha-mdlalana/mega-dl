@@ -1,3 +1,4 @@
+using System.Net;
 using Microsoft.Win32.SafeHandles;
 using MegaDl.Core.Api;
 using MegaDl.Core.Crypto;
@@ -18,7 +19,13 @@ namespace MegaDl.Core.Transfers;
 /// </summary>
 public sealed class ResumableDownload : IDisposable
 {
+    /// <summary>How many fresh URLs one chunk may ask for before a 403 is treated as final.</summary>
+    public const int MaxUrlRefreshesPerChunk = 3;
+
     private readonly RemoteFileInfo _file;
+    private readonly Func<CancellationToken, Task<string>>? _refreshDownloadUrl;
+    private readonly SemaphoreSlim _refreshGate = new(1, 1);
+    private string _downloadUrl;
     private readonly string _partPath;
     private readonly FileDownloader _chunkFetcher;
     private readonly DownloadOptions _opt;
@@ -45,9 +52,12 @@ public sealed class ResumableDownload : IDisposable
     }
 
     public ResumableDownload(HttpClient http, RemoteFileInfo file, string destinationPath, DownloadOptions? options = null,
-        ProxyPool? proxyPool = null, SmartProxySettings? proxySettings = null)
+        ProxyPool? proxyPool = null, SmartProxySettings? proxySettings = null,
+        Func<CancellationToken, Task<string>>? refreshDownloadUrl = null)
     {
         _file = file;
+        _downloadUrl = file.DownloadUrl;
+        _refreshDownloadUrl = refreshDownloadUrl;
         DestinationPath = destinationPath;
         _partPath = destinationPath + ".part";
         _opt = options ?? new DownloadOptions();
@@ -83,7 +93,7 @@ public sealed class ResumableDownload : IDisposable
             var parallel = new ParallelOptions { MaxDegreeOfParallelism = _opt.Workers, CancellationToken = ct };
             await Parallel.ForEachAsync(remaining, parallel, async (chunk, token) =>
             {
-                byte[] data = await _chunkFetcher.FetchChunkAsync(_file.DownloadUrl, chunk, _file.Size, token);
+                byte[] data = await FetchWithUrlRefreshAsync(chunk, token);
 
                 using (var ctr = new AesCtr(_file.Key))
                     ctr.Transform(data, data, chunk.Offset);
@@ -102,6 +112,48 @@ public sealed class ResumableDownload : IDisposable
         bool ok = _mac.Finish().AsSpan().SequenceEqual(_file.Key.MetaMac);
         if (ok) File.Move(_partPath, DestinationPath, overwrite: true);
         return ok;
+    }
+
+    /// <summary>
+    /// MEGA's download URLs are temporary: once one expires, every chunk request against it
+    /// gets 403 Forbidden. On a 403, ask MEGA for a fresh URL (via the refresher the caller
+    /// supplied) and retry the chunk, up to <see cref="MaxUrlRefreshesPerChunk"/> times.
+    /// </summary>
+    private async Task<byte[]> FetchWithUrlRefreshAsync(Chunk chunk, CancellationToken ct)
+    {
+        for (int refreshes = 0; ; refreshes++)
+        {
+            string url = Volatile.Read(ref _downloadUrl);
+            try
+            {
+                return await _chunkFetcher.FetchChunkAsync(url, chunk, _file.Size, ct);
+            }
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.Forbidden
+                                                  && _refreshDownloadUrl is not null
+                                                  && refreshes < MaxUrlRefreshesPerChunk)
+            {
+                await RefreshUrlAsync(url, ct);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Replaces <paramref name="staleUrl"/> with a fresh one. Every worker that hit the dead
+    /// URL lands here at about the same time; only the first asks MEGA, and the rest see
+    /// the URL has already changed and just retry with it.
+    /// </summary>
+    private async Task RefreshUrlAsync(string staleUrl, CancellationToken ct)
+    {
+        await _refreshGate.WaitAsync(ct);
+        try
+        {
+            if (Volatile.Read(ref _downloadUrl) != staleUrl) return;
+            Volatile.Write(ref _downloadUrl, await _refreshDownloadUrl!(ct));
+        }
+        finally
+        {
+            _refreshGate.Release();
+        }
     }
 
     /// <summary>
@@ -172,5 +224,6 @@ public sealed class ResumableDownload : IDisposable
         _disposed = true;
         _handle?.Dispose();
         _mac.Dispose();
+        _refreshGate.Dispose();
     }
 }

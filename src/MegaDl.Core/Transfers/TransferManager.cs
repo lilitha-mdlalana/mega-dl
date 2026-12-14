@@ -257,7 +257,7 @@ public sealed class TransferManager : ITransferEngine, IDisposable
             if (job.Download is null)
             {
                 job.Download = new ResumableDownload(_http, job.Info!, job.DestinationPath!, _downloadOptions,
-                    ProxyPool, CurrentSmartProxySettings());
+                    ProxyPool, CurrentSmartProxySettings(), ct => ResolveDownloadUrlAsync(job.Link, ct));
 
                 if (job.RestoredDoneChunkIds is { Count: > 0 } restored)
                     await job.Download.SeedCompletedChunksAsync(restored, token).ConfigureAwait(false);
@@ -332,6 +332,18 @@ public sealed class TransferManager : ITransferEngine, IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(destinationPath)!);
 
         return new FileInFolderResolution(info, destinationPath, groupName, relativePath);
+    }
+
+    /// <summary>Asks MEGA for a fresh download URL for a job whose current one has expired (403).</summary>
+    private async Task<string> ResolveDownloadUrlAsync(MegaLink link, CancellationToken ct)
+    {
+        if (link.Kind == MegaLinkKind.File)
+            return (await _api.GetFileInfoAsync(link, ct).ConfigureAwait(false)).DownloadUrl;
+
+        IReadOnlyList<FolderNode> nodes = await GetFolderNodesCachedAsync(link, ct).ConfigureAwait(false);
+        FolderNode node = nodes.FirstOrDefault(n => n.Handle == link.ChildId)
+                          ?? throw new MegaApiException(-9, $"File {link.ChildId} not found in this folder.");
+        return (await _api.GetFileInFolderAsync(link.Id, node, ct).ConfigureAwait(false)).DownloadUrl;
     }
 
     private Task<IReadOnlyList<FolderNode>> GetFolderNodesCachedAsync(MegaLink link, CancellationToken ct) =>
