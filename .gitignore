@@ -7,4 +7,5 @@ obj/
 .DS_Store
 TestResults/
 publish/
-docs/MegaDl-*.zip
+docs/
+MegaDl-*.zip
