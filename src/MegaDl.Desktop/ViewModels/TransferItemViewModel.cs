@@ -57,6 +57,7 @@ public partial class TransferItemViewModel(Guid id, ITransferEngine engine) : Ob
             TransferState.Running => $"{Percent:0.0}%",
             TransferState.Paused => "Paused",
             TransferState.Verifying => "Verifying integrity…",
+            TransferState.Completed when s.Skipped => "Skipped · already downloaded",
             TransferState.Completed => "Done · integrity OK",
             TransferState.Failed => s.Error ?? "Failed",
             _ => "",

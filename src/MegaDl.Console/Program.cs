@@ -93,6 +93,12 @@ catch (Exception ex) when (Flatten(ex) is MegaApiException)
 
 async Task<int> DownloadOneAsync(RemoteFileInfo file, string path)
 {
+    if (ExistingFile.IsAlreadyDownloaded(path, file.Size))
+    {
+        Console.WriteLine($"Skipped: {path} already exists ({Format(file.Size)}).");
+        return 0;
+    }
+
     var downloader = new FileDownloader(http);
 
     // The download runs on the thread pool; this loop just *samples* progress twice a

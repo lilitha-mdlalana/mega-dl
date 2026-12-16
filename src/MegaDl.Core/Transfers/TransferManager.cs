@@ -44,8 +44,9 @@ public sealed class TransferManager : ITransferEngine, IDisposable
         public ResumableDownload? Download;
         public CancellationTokenSource LifecycleCts = new();
         public List<long>? RestoredDoneChunkIds; // from queue.json, consumed once when Download is created
+        public bool Skipped; // already on disk at DestinationPath — nothing was downloaded
 
-        public long BytesDone => Download?.BytesDone ?? 0;
+        public long BytesDone => Skipped ? Size : Download?.BytesDone ?? 0;
     }
 
     private readonly HttpClient _http;
@@ -211,7 +212,7 @@ public sealed class TransferManager : ITransferEngine, IDisposable
         lock (_lock)
             return _jobs.Select(j => new TransferSnapshot(
                 j.Id, j.Name, j.Size, j.BytesDone, j.BytesPerSecond, j.State, j.Error,
-                j.GroupId, j.GroupName, j.RelativePath)).ToList();
+                j.GroupId, j.GroupName, j.RelativePath, j.Skipped)).ToList();
     }
 
     private Job? Find(Guid id)
@@ -252,6 +253,17 @@ public sealed class TransferManager : ITransferEngine, IDisposable
                 }
 
                 lock (_lock) { job.Info = info; job.DestinationPath = destinationPath; job.Name = info.Name; job.Size = info.Size; }
+            }
+
+            // Same name and size already at the destination (e.g. re-adding a folder that was
+            // partly downloaded before) — skip it rather than fetching it all over again. Only
+            // checked before this job has downloaded anything itself, so a resumed job isn't
+            // fooled by its own half-finished state.
+            if (job.Download is null && job.RestoredDoneChunkIds is not { Count: > 0 }
+                && ExistingFile.IsAlreadyDownloaded(job.DestinationPath!, job.Size))
+            {
+                lock (_lock) { job.Skipped = true; job.State = TransferState.Completed; job.Error = null; job.BytesPerSecond = 0; }
+                return;
             }
 
             if (job.Download is null)
