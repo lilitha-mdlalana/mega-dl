@@ -12,6 +12,9 @@ public enum TransferState { Queued, Starting, Running, Paused, Verifying, Comple
 /// from the same folder link shares one <see cref="GroupId"/>, so the UI can fold them into one
 /// collapsible section. A plain file link leaves all three null — the UI buckets those under a
 /// shared "Single files" section instead of grouping them individually.
+///
+/// <paramref name="Skipped"/> marks a <see cref="TransferState.Completed"/> transfer that
+/// wasn't downloaded because the same file was already on disk (see <see cref="ExistingFile"/>).
 /// </summary>
 public sealed record TransferSnapshot(
     Guid Id,
@@ -23,7 +26,8 @@ public sealed record TransferSnapshot(
     string? Error = null,
     string? GroupId = null,
     string? GroupName = null,
-    string? RelativePath = null);
+    string? RelativePath = null,
+    bool Skipped = false);
 
 /// <summary>
 /// The seam between engine and UI. The UI never gets callbacks from worker threads;
